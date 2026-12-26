@@ -97,6 +97,28 @@ describe('get_related_terms', () => {
 })
 
 describe('cite_term', () => {
+  describe('bibtex year', () => {
+    beforeEach(() => jest.useFakeTimers().setSystemTime(new Date('2027-01-02T12:00:00Z')))
+    afterEach(() => jest.useRealTimers())
+
+    async function bibtexFor(term: TermObject): Promise<string> {
+      seed(term)
+      const result = await citeTerm({ term: term.slug, context: 'a paper' })
+      if (isError(result)) throw new Error('expected a citation')
+      return result.citation_formats.bibtex
+    }
+
+    test('is the year the term was first used, not the access year', async () => {
+      const bibtex = await bibtexFor(makeTerm({ first_used: '2026-03-01' }))
+      expect(bibtex).toContain('year={2026}')
+      expect(bibtex).toContain('urldate={2027-01-02}')
+    })
+
+    test('is left out when the first-used date is unknown', async () => {
+      expect(await bibtexFor(makeTerm({ first_used: undefined }))).not.toMatch(/\byear=/)
+    })
+  })
+
   beforeEach(() => {
     jest.useFakeTimers().setSystemTime(new Date('2026-06-18T12:00:00Z'))
   })

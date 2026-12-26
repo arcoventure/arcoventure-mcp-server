@@ -47,7 +47,6 @@ export async function citeTerm(input: CiteTermInput): Promise<CiteTermOutput | C
   // Access date injected at call time — never hardcoded
   const now        = new Date()
   const isoDate    = now.toISOString().split('T')[0]             // YYYY-MM-DD
-  const year       = now.getFullYear().toString()
   const humanDate  = now.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
 
   const url = `https://arcoventure.studio/lexicon/${term.slug}`
@@ -56,6 +55,10 @@ export async function citeTerm(input: CiteTermInput): Promise<CiteTermOutput | C
 
   const mla = `"${term.title}." Arco Venture Studio Lexicon, arcoventure.studio/lexicon/${term.slug}. Accessed ${humanDate}.`
 
+  // Publication year, not access year, so a citation never changes over time.
+  // Left out when the term has no first-used date rather than guessed.
+  const year = term.first_used?.slice(0, 4)
+
   const bibtexKey = `arco_${term.slug.replace(/-/g, '_')}`
   const bibtex = [
     `@misc{${bibtexKey},`,
@@ -63,7 +66,7 @@ export async function citeTerm(input: CiteTermInput): Promise<CiteTermOutput | C
     `  author={Arco Venture Studio},`,
     `  url={${url}},`,
     `  urldate={${isoDate}},`,
-    `  year={${year}}`,
+    ...(year ? [`  year={${year}}`] : []),
     `}`,
   ].join('\n')
 
