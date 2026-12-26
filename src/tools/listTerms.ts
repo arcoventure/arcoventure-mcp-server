@@ -3,12 +3,13 @@ import { usageLog } from '../lib/usageLog'
 
 export interface ListTermsInput {
   pillar?: string
+  include_definitions?: boolean
 }
 
 interface TermSummary {
-  slug:      string
-  term:      string
-  short_def: string
+  slug:       string
+  term:       string
+  short_def?: string
 }
 
 export interface ListTermsOutput {
@@ -20,7 +21,7 @@ export type ListTermsError =
   | { error: 'CACHE_UNAVAILABLE'; message: string }
   | { error: 'INVALID_PILLAR'; message: string; valid_pillars: string[] }
 
-const VALID_PILLARS = ['How We Think', 'What We Observe', "What We've Learned"]
+export const VALID_PILLARS = ['How We Think', 'What We Observe', "What We've Learned"]
 
 export async function listTerms(
   input: ListTermsInput
@@ -50,7 +51,7 @@ export async function listTerms(
     grouped[key].push({
       slug,
       term:      term.title,
-      short_def: term.blockquote_definition,
+      ...(input.include_definitions ? { short_def: term.blockquote_definition } : {}),
     })
   }
 

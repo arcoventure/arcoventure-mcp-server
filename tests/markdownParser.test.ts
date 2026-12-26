@@ -225,3 +225,31 @@ describe('parseTermMarkdown — invalid pillar value', () => {
     }
   })
 })
+
+describe('live term file layout', () => {
+  const { term } = parseTermMarkdown('coordination-tax', `# Coordination Tax
+
+> The overhead cost of human-to-human alignment.
+
+## Extended Definition
+
+It is a structural consequence.
+
+## References
+
+- [Lexicon](https://arcoventure.studio/lexicon/coordination-tax) — canonical definition
+- [Wiki](https://wiki.arcoventure.studio/lexicon/coordination-tax) — extended entry
+
+## Metadata
+
+**First used:** 2026-03-17
+`)
+
+  test('reads the extended definition from its own section', () => {
+    expect(term!.extended_definition).toBe('It is a structural consequence.')
+  })
+
+  test('labels a wiki page as wiki even though its URL contains /lexicon/', () => {
+    expect(term!.sources.map((s) => s.type)).toEqual(['lexicon_entry', 'wiki'])
+  })
+})

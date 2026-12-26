@@ -1,6 +1,6 @@
 /**
  * Unit tests for the term tools that previously had no coverage:
- * lookup_term, get_related_terms, cite_term, get_sources, list_terms.
+ * lookup_term, get_related_terms, cite_term, get_sources, list_terms, suggest_terms.
  *
  * usageLog is mocked to a no-op so the fire-and-forget Supabase path never runs.
  */
@@ -14,6 +14,7 @@ import { getRelatedTerms } from '../src/tools/getRelatedTerms'
 import { citeTerm } from '../src/tools/citeTerm'
 import { getSources } from '../src/tools/getSources'
 import { listTerms } from '../src/tools/listTerms'
+import { suggestTerms } from '../src/tools/suggestTerms'
 
 function isError(result: object): result is { error: string } {
   return 'error' in result
@@ -96,6 +97,21 @@ describe('get_related_terms', () => {
   })
 })
 
+describe('get_related_terms — inbound links', () => {
+  test('includes other entries that link to the term', async () => {
+    seed(makeTerm(), makeTerm({ slug: 'stewardship-model', title: 'Stewardship Model', related_terms: [] }))
+    const result = await getRelatedTerms({ term: 'stewardship model' })
+    if (isError(result)) throw new Error('unexpected error')
+    expect(result.related).toEqual([{
+      slug: 'autonomous-business',
+      title: 'Autonomous Business',
+      relationship: related.relationship,
+      direction: 'inbound',
+      url: 'https://arcoventure.studio/lexicon/autonomous-business',
+    }])
+  })
+})
+
 describe('cite_term', () => {
   describe('bibtex year', () => {
     beforeEach(() => jest.useFakeTimers().setSystemTime(new Date('2027-01-02T12:00:00Z')))
@@ -172,6 +188,15 @@ describe('list_terms', () => {
     expect(result.pillars['How We Think']).toHaveLength(1)
   })
 
+  test('leaves definitions out unless asked', async () => {
+    seed(makeTerm())
+    const brief = await listTerms({})
+    const full = await listTerms({ include_definitions: true })
+    if (isError(brief) || isError(full)) throw new Error('unexpected error')
+    expect(brief.pillars['How We Think'][0]).toEqual({ slug: 'autonomous-business', term: 'Autonomous Business' })
+    expect(full.pillars['How We Think'][0].short_def).toBe('A business engineered to run without human intervention.')
+  })
+
   test('accepts a valid pillar filter', async () => {
     seed(makeTerm())
     const result = await listTerms({ pillar: 'How We Think' })
@@ -186,5 +211,57 @@ describe('list_terms', () => {
     if (isError(result)) {
       expect((result as { valid_pillars: string[] }).valid_pillars).toContain('How We Think')
     }
+  })
+})
+
+describe('suggest_terms', () => {
+  const TERMS = [
+    makeTerm({
+      slug: 'coordination-tax',
+      title: 'Coordination Tax',
+      blockquote_definition: 'The overhead cost of human-to-human alignment — the meetings, approvals, status updates, and manual handoffs required to keep a business functioning.',
+    }),
+    makeTerm({
+      slug: 'human-to-logic-ratio',
+      title: 'Human to Logic Ratio',
+      blockquote_definition: 'The proportion of a gross margin consumed by labour costs, used to select markets.',
+    }),
+    makeTerm({
+      slug: 'mtti',
+      title: 'MTTI (Mean Time to Intervention)',
+      blockquote_definition: 'The average time between required interventions in an agentic system.',
+    }),
+  ]
+  const slugs = (terms: Array<{ slug: string }>) => terms.map((t) => t.slug)
+
+  async function suggest(text: string) {
+    const result = await suggestTerms({ text })
+    if (isError(result)) throw new Error('unexpected error')
+    return result
+  }
+
+  test('suggests a term described in different words, and says why', async () => {
+    seed(...TERMS)
+    const result = await suggest('Half our week goes on a meeting, an approval or updating someone on a handoff.')
+    expect(slugs(result.suggested)).toEqual(['coordination-tax'])
+    expect(result.suggested[0].reason).toContain('meeting, approval, updating, handoff')
+  })
+
+  test('does not suggest a term the text already names', async () => {
+    seed(...TERMS)
+    const result = await suggest('Coordination tax is the meetings, approvals, status updates and handoffs.')
+    expect(slugs(result.detected)).toEqual(['coordination-tax'])
+    expect(result.suggested).toEqual([])
+  })
+
+  test('detects a term by its acronym', async () => {
+    seed(...TERMS)
+    expect(slugs((await suggest('Our MTTI is rising.')).detected)).toEqual(['mtti'])
+  })
+
+  test('suggests nothing for unrelated or empty text', async () => {
+    seed(...TERMS)
+    expect((await suggest('Preheat the oven and mix the flour with butter and sugar.')).suggested).toEqual([])
+    expect((await suggest('')).suggested).toEqual([])
   })
 })

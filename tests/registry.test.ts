@@ -35,6 +35,13 @@ describe('tool registry', () => {
     }
   })
 
+  test('every tool is advertised as read-only, with a title', () => {
+    for (const tool of publicToolList()) {
+      expect(tool.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false })
+      expect(tool.title).toBeTruthy()
+    }
+  })
+
   test('TOOL_BY_NAME resolves each tool', () => {
     expect(TOOL_BY_NAME.get('lookup_term')?.name).toBe('lookup_term')
     expect(TOOL_BY_NAME.get('nope')).toBeUndefined()
@@ -69,5 +76,7 @@ describe('validateToolArgs', () => {
     expect(validateToolArgs(listTerms, {})).toBeNull()
     expect(validateToolArgs(listTerms, { pillar: 'How We Think' })).toBeNull()
     expect(validateToolArgs(listTerms, { pillar: 5 })?.error).toBe('INVALID_INPUT')
+    expect(validateToolArgs(listTerms, { include_definitions: true })).toBeNull()
+    expect(validateToolArgs(listTerms, { include_definitions: 'yes' })?.message).toMatch(/must be a boolean/)
   })
 })
