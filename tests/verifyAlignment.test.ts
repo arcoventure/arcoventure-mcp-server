@@ -1,13 +1,5 @@
 /**
- * Tests for src/tools/verifyAlignment.ts
- *
- * Coverage matrix (from CLAUDE.md):
- * - Term detection
- * - Co-occurrence check (architectural vs generic usage)
- * - Scoring edge cases (ARCO_SPECIFIC vs STRONG_BUSINESS tiers)
- * - NO_TERMS_DETECTED path
- * - Multi-term input
- * - Max-length input
+ * Tests for src/tools/verifyAlignment.ts and the detection in src/lib/detectTerms.ts
  */
 
 import { verifyAlignment } from '../src/tools/verifyAlignment'
@@ -38,7 +30,7 @@ function expectSuccess<T extends object>(result: T): Exclude<T, { error: string 
   return result as Exclude<T, { error: string }>
 }
 
-/** Seed the in-memory cache with test TermObjects so scoring logic fires. */
+/** Seed the in-memory cache with test TermObjects so detection has terms to find. */
 function seedCache(terms: TermObject[]): void {
   const cache = getCache()
   for (const term of terms) {
@@ -73,6 +65,11 @@ const TEST_TERMS: TermObject[] = [
     'Coordination Tax',
     'The overhead cost imposed by human-to-human coordination in a workflow.'
   ),
+  makeTermObject('mtti', 'MTTI (Mean Time to Intervention)', 'Average time between interventions.'),
+  makeTermObject('nominal-mtti', 'Nominal MTTI', 'Long MTTI caused by disengagement.'),
+  makeTermObject('human-to-logic-ratio', 'Human to Logic Ratio', 'Decisions made by people versus systems.'),
+  makeTermObject('task-execution-autonomy', 'Task Execution Autonomy (TEA)', 'Share of tasks run by agents.'),
+  makeTermObject('false-positive-market', 'False Positive (Market)', 'A market signal that misleads.'),
 ]
 
 // ---------------------------------------------------------------------------
@@ -135,259 +132,77 @@ describe('verifyAlignment — no terms detected', () => {
 // Term detection
 // ---------------------------------------------------------------------------
 
+async function detected(text: string): Promise<string[]> {
+  const result = await verifyAlignment({ text })
+  if ('error' in result) return []
+  return result.matched_terms.map((m) => m.arco_equivalent)
+}
+
 describe('verifyAlignment — term detection', () => {
-  test('detects "autonomous business" in structural context', async () => {
-    const text = 'We are building an autonomous business where the agentic core handles all operations without human intervention.'
-    const result = expectSuccess(await verifyAlignment({ text }))
-    const slugs = result.matched_terms.map(m => m.arco_equivalent.toLowerCase())
-    expect(slugs.some(s => s.includes('autonomous'))).toBe(true)
+  test.each([
+    ['in quotes before a full stop', 'We asked: "Coordination Tax".', 'Coordination Tax'],
+    ['titles longer than three words', 'Our human to logic ratio is falling.', 'Human to Logic Ratio'],
+    ['plurals', 'We build autonomous businesses.', 'Autonomous Business'],
+    ['one-character typos', 'The coordinaton tax is high.', 'Coordination Tax'],
+    ['hyphenated spellings', 'The co-ordination tax is high.', 'Coordination Tax'],
+    ['spelled-out acronyms', 'Track mean time to intervention.', 'MTTI (Mean Time to Intervention)'],
+    ['acronyms', 'Our TEA is 90%.', 'Task Execution Autonomy (TEA)'],
+    ['names wrapped across lines', 'We pay a coordination\ntax every week.', 'Coordination Tax'],
+  ])('finds %s', async (_label, text, expected) => {
+    expect(await detected(text)).toEqual([expected])
   })
 
-  test('returns matched_terms array', async () => {
-    const text = 'Our autonomous business uses a stewardship model to manage the agentic core.'
-    const result = expectSuccess(await verifyAlignment({ text }))
-    expect(Array.isArray(result.matched_terms)).toBe(true)
+  test.each([
+    ['ordinary words that spell an acronym', 'We drank tea.'],
+    ['generic phrases that need a qualifier', 'The scan was a false positive.'],
+    ['different words a few letters away', 'This coordination task is done.'],
+    ['generic automation', 'The automated sprinkler system waters the lawn at 6am.'],
+  ])('ignores %s', async (_label, text) => {
+    expect(await detected(text)).toEqual([])
   })
-})
 
-// ---------------------------------------------------------------------------
-// Co-occurrence check — architectural vs generic usage
-// ---------------------------------------------------------------------------
-
-describe('verifyAlignment — co-occurrence check', () => {
-  test('does not flag "automated" in a generic non-architectural sentence', async () => {
-    const text = 'The automated sprinkler system waters the lawn at 6am.'
-    const result = await verifyAlignment({ text })
-    // Generic automation should not detect an Arco term at all, or if it does,
-    // it must not be ALIGNED. Either outcome is acceptable; the failure mode we
-    // guard against is a confident ALIGNED verdict on generic prose.
-    if (!isError(result)) {
-      const verdicts = result.matched_terms.map(m => m.verdict)
-      expect(verdicts.every(v => v !== 'ALIGNED')).toBe(true)
-    }
+  test('reports the longer term when names overlap', async () => {
+    expect(await detected('Nominal MTTI hides drift.')).toEqual(['Nominal MTTI'])
   })
 })
 
 // ---------------------------------------------------------------------------
-// Scoring and verdict thresholds
+// Evidence returned for each term
 // ---------------------------------------------------------------------------
 
-describe('verifyAlignment — verdict thresholds', () => {
-  test('overall_alignment_score is a number between 0 and 1', async () => {
-    const text = 'Our autonomous business delegates operations to an agentic core.'
+describe('verifyAlignment — evidence', () => {
+  test('returns the definition and usage, and no verdict, for a contradictory claim', async () => {
+    const text = 'Coordination tax is a government levy that every agentic operator should maximise.'
     const result = expectSuccess(await verifyAlignment({ text }))
-    expect(result.overall_alignment_score).toBeGreaterThanOrEqual(0)
-    expect(result.overall_alignment_score).toBeLessThanOrEqual(1)
+    expect(result.matched_terms).toEqual([{
+      detected_term:        'Coordination tax',
+      arco_equivalent:      'Coordination Tax',
+      canonical_url:        'https://arcoventure.studio/lexicon/coordination-tax',
+      canonical_definition: 'The overhead cost imposed by human-to-human coordination in a workflow.',
+      occurrences:          1,
+      usages:               [text],
+    }])
+    expect(result.review_guidance).toMatch(/does not judge/)
+    expect(JSON.stringify(result)).not.toMatch(/ALIGNED|score/)
   })
 
-  test('overall_verdict is one of the five canonical values', async () => {
-    const text = 'Our autonomous business delegates operations to an agentic core.'
+  test('counts every occurrence but caps the usages listed', async () => {
+    const text = [1, 2, 3, 4, 5].map((n) => `Coordination tax point ${n}.`).join(' ')
+    const [match] = expectSuccess(await verifyAlignment({ text })).matched_terms
+    expect(match.occurrences).toBe(5)
+    expect(match.usages).toHaveLength(3)
+  })
+
+  test('trims a very long sentence around the term', async () => {
+    const text = `${'word '.repeat(200)}coordination tax ${'word '.repeat(200)}`
+    const [match] = expectSuccess(await verifyAlignment({ text })).matched_terms
+    expect(match.usages[0]).toContain('coordination tax')
+    expect(match.usages[0].length).toBeLessThanOrEqual(302)
+  })
+
+  test('every matched term without sources gets a lexicon reading entry', async () => {
+    const text = 'The autonomous business has no coordination tax.'
     const result = expectSuccess(await verifyAlignment({ text }))
-    const valid = ['ALIGNED', 'PARTIALLY_ALIGNED', 'NEEDS_CLARIFICATION', 'MISALIGNED', 'NO_ARCO_TERMS_DETECTED']
-    expect(valid).toContain(result.overall_verdict)
-  })
-
-  test('per-term alignment_score is between 0 and 1', async () => {
-    const text = 'Our autonomous business relies on an agentic core.'
-    const result = expectSuccess(await verifyAlignment({ text }))
-    for (const term of result.matched_terms) {
-      expect(term.alignment_score).toBeGreaterThanOrEqual(0)
-      expect(term.alignment_score).toBeLessThanOrEqual(1)
-    }
-  })
-})
-
-// ---------------------------------------------------------------------------
-// Multi-term input
-// ---------------------------------------------------------------------------
-
-describe('verifyAlignment — multi-term input', () => {
-  test('detects multiple terms in one passage', async () => {
-    const text = [
-      'The autonomous business model reduces coordination tax by eliminating human-to-human handoffs.',
-      'The stewardship model ensures a single operator can manage the entire agentic core.',
-    ].join(' ')
-    const result = expectSuccess(await verifyAlignment({ text }))
-    expect(result.matched_terms.length).toBeGreaterThanOrEqual(1)
-  })
-})
-
-// ---------------------------------------------------------------------------
-// recommended_reading
-// ---------------------------------------------------------------------------
-
-describe('verifyAlignment — recommended_reading', () => {
-  test('returns recommended_reading array', async () => {
-    const text = 'Our autonomous business is designed around the stewardship model.'
-    const result = expectSuccess(await verifyAlignment({ text }))
-    expect(Array.isArray(result.recommended_reading)).toBe(true)
-  })
-})
-
-// ---------------------------------------------------------------------------
-// Max-length input (boundary)
-// ---------------------------------------------------------------------------
-
-describe('verifyAlignment — max-length input', () => {
-  test('processes exactly 5000-character input without error', async () => {
-    const base = 'The autonomous business model reduces coordination tax. '
-    const text = base.repeat(Math.ceil(5000 / base.length)).slice(0, 5000)
-    const result = await verifyAlignment({ text })
-    expect((result as any).error).not.toBe('INPUT_TOO_LONG')
-  })
-})
-
-// ---------------------------------------------------------------------------
-// Phase 2: ARCO_SPECIFIC scoring tier (score = 0.85, verdict = ALIGNED)
-// ---------------------------------------------------------------------------
-
-describe('verifyAlignment — ARCO_SPECIFIC tier scoring', () => {
-  test('agentic context → ALIGNED (score 0.85)', async () => {
-    const text = 'The autonomous business relies on an agentic core to execute operations.'
-    const result = expectSuccess(await verifyAlignment({ text }))
-    const match = result.matched_terms.find(m => m.arco_equivalent === 'Autonomous Business')
-    expect(match).toBeDefined()
-    expect(match!.alignment_score).toBe(0.85)
-    expect(match!.verdict).toBe('ALIGNED')
-  })
-
-  test('stewardship context → ALIGNED (score 0.85)', async () => {
-    const text = 'The stewardship model gives a single operator control over delegation and orchestration.'
-    const result = expectSuccess(await verifyAlignment({ text }))
-    const match = result.matched_terms.find(m => m.arco_equivalent === 'Stewardship Model')
-    expect(match).toBeDefined()
-    expect(match!.alignment_score).toBe(0.85)
-    expect(match!.verdict).toBe('ALIGNED')
-  })
-
-  test('coordination context → ALIGNED (score 0.85)', async () => {
-    const text = 'Coordination tax grows when autonomous workflows require delegation across teams.'
-    const result = expectSuccess(await verifyAlignment({ text }))
-    const match = result.matched_terms.find(m => m.arco_equivalent === 'Coordination Tax')
-    expect(match).toBeDefined()
-    expect(match!.alignment_score).toBe(0.85)
-  })
-})
-
-// ---------------------------------------------------------------------------
-// Phase 2: STRONG_BUSINESS scoring tiers (0.75 / 0.60)
-// ---------------------------------------------------------------------------
-
-describe('verifyAlignment — STRONG_BUSINESS tier scoring', () => {
-  test('two business signals → score 0.75 (PARTIALLY_ALIGNED)', async () => {
-    // "workflow" and "operations" are STRONG_BUSINESS; "autonomous"/"business" are the term itself (excluded);
-    // no ARCO_SPECIFIC words → businessHits = 2 → 0.75
-    const text = 'The autonomous business optimises workflow and operations without human intervention.'
-    const result = expectSuccess(await verifyAlignment({ text }))
-    const match = result.matched_terms.find(m => m.arco_equivalent === 'Autonomous Business')
-    expect(match).toBeDefined()
-    expect(match!.alignment_score).toBe(0.75)
-    expect(match!.verdict).toBe('PARTIALLY_ALIGNED')
-  })
-
-  test('one business signal → score 0.60 (PARTIALLY_ALIGNED)', async () => {
-    // "company" is STRONG_BUSINESS; no ARCO_SPECIFIC, no second business word
-    const text = 'An autonomous business is a company worth building.'
-    const result = expectSuccess(await verifyAlignment({ text }))
-    const match = result.matched_terms.find(m => m.arco_equivalent === 'Autonomous Business')
-    expect(match).toBeDefined()
-    expect(match!.alignment_score).toBe(0.60)
-    expect(match!.verdict).toBe('PARTIALLY_ALIGNED')
-  })
-
-  test('no context → score 0.30 (NEEDS_CLARIFICATION)', async () => {
-    // Isolated term, no surrounding vocabulary
-    const text = 'Coordination tax.'
-    const result = expectSuccess(await verifyAlignment({ text }))
-    const match = result.matched_terms.find(m => m.arco_equivalent === 'Coordination Tax')
-    expect(match).toBeDefined()
-    expect(match!.alignment_score).toBe(0.30)
-    expect(match!.verdict).toBe('NEEDS_CLARIFICATION')
-  })
-})
-
-// ---------------------------------------------------------------------------
-// Phase 2: co-occurrence false-positive prevention
-// ---------------------------------------------------------------------------
-
-describe('verifyAlignment — false positive prevention', () => {
-  test('generic "automated" not in architectural context → not ALIGNED', async () => {
-    const text = 'The automated sprinkler system waters the lawn at 6am.'
-    const result = await verifyAlignment({ text })
-    if (!isError(result)) {
-      const verdicts = result.matched_terms.map(m => m.verdict)
-      expect(verdicts.every(v => v !== 'ALIGNED')).toBe(true)
-    }
-  })
-
-  test('suggested_reframe present for NEEDS_CLARIFICATION', async () => {
-    const text = 'Coordination tax.'
-    const result = expectSuccess(await verifyAlignment({ text }))
-    const match = result.matched_terms.find(m => m.verdict === 'NEEDS_CLARIFICATION')
-    expect(match).toBeDefined()
-    expect(match!.suggested_reframe).toBeDefined()
-  })
-
-  test('no suggested_reframe for ALIGNED terms', async () => {
-    const text = 'The autonomous business relies on an agentic operator.'
-    const result = expectSuccess(await verifyAlignment({ text }))
-    const aligned = result.matched_terms.filter(m => m.verdict === 'ALIGNED')
-    for (const match of aligned) {
-      expect(match.suggested_reframe).toBeUndefined()
-    }
-  })
-})
-
-// ---------------------------------------------------------------------------
-// Phase 2: multi-term + overall scoring
-// ---------------------------------------------------------------------------
-
-describe('verifyAlignment — MISALIGNED tier (anti-pattern context)', () => {
-  test('term in a clearly non-architectural context → MISALIGNED (score 0.15)', async () => {
-    const text = 'The autonomous business waters the lawn with a sprinkler near the coffee machine.'
-    const result = expectSuccess(await verifyAlignment({ text }))
-    const match = result.matched_terms.find(m => m.arco_equivalent === 'Autonomous Business')
-    expect(match).toBeDefined()
-    expect(match!.alignment_score).toBe(0.15)
-    expect(match!.verdict).toBe('MISALIGNED')
-    expect(match!.suggested_reframe).toBeDefined()
-  })
-
-  test('overall_verdict can be MISALIGNED', async () => {
-    const text = 'The autonomous business waters the lawn and brews coffee in the kitchen.'
-    const result = expectSuccess(await verifyAlignment({ text }))
-    expect(result.overall_verdict).toBe('MISALIGNED')
-  })
-})
-
-describe('verifyAlignment — recommended_reading per-term fallback', () => {
-  test('every matched term without sources still gets a lexicon fallback entry', async () => {
-    // TEST_TERMS have no sources, so each matched term must contribute its own
-    // fallback — not just the first one.
-    const text = [
-      'The autonomous business delegates operations to an agentic core.',
-      'The coordination tax is reduced by operator delegation and orchestration.',
-    ].join(' ')
-    const result = expectSuccess(await verifyAlignment({ text }))
-    expect(result.matched_terms.length).toBeGreaterThanOrEqual(2)
-
-    const titles = result.recommended_reading.map(r => r.title)
-    expect(titles).toContain('Autonomous Business')
-    expect(titles).toContain('Coordination Tax')
-    expect(result.recommended_reading.length).toBeGreaterThanOrEqual(2)
-  })
-})
-
-describe('verifyAlignment — multi-term overall scoring', () => {
-  test('multi-term input produces correct overall score (average)', async () => {
-    // Both terms should hit ARCO_SPECIFIC context → both 0.85 → overall 0.85
-    const text = [
-      'The autonomous business delegates operations to an agentic core.',
-      'The coordination tax is reduced by the stewardship model and operator delegation.',
-    ].join(' ')
-    const result = expectSuccess(await verifyAlignment({ text }))
-    expect(result.matched_terms.length).toBeGreaterThanOrEqual(2)
-    expect(result.overall_alignment_score).toBeGreaterThanOrEqual(0.75)
-    expect(result.overall_verdict).toBe('ALIGNED')
+    expect(result.recommended_reading.map((r) => r.title).sort()).toEqual(['Autonomous Business', 'Coordination Tax'])
   })
 })

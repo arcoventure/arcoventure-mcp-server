@@ -10,7 +10,7 @@
 
 import { TermObject } from '../types'
 import { getCache, isCacheUnavailable } from '../cache/termCache'
-import { fuzzyFindTerm, levenshtein, normalise } from './fuzzyMatch'
+import { findTermByPhrase, levenshtein, matchKey } from './fuzzyMatch'
 
 export type ResolveTermError =
   | { error: 'CACHE_UNAVAILABLE'; message: string }
@@ -29,11 +29,11 @@ export function suggestClosestTerms(
   cache: Map<string, TermObject>,
   limit = 3
 ): string[] {
-  const input = normalise(raw).replace(/-/g, ' ')
+  const input = matchKey(raw)
   return [...cache.values()]
     .map((term) => {
-      const slug = normalise(term.slug).replace(/-/g, ' ')
-      const title = normalise(term.title)
+      const slug = matchKey(term.slug)
+      const title = matchKey(term.title)
       return { title: term.title, distance: Math.min(levenshtein(input, slug), levenshtein(input, title)) }
     })
     .sort((a, b) => a.distance - b.distance || a.title.localeCompare(b.title))
@@ -55,7 +55,7 @@ export function resolveTerm(raw: string): ResolveTermResult {
   }
 
   const cache = getCache()
-  const term = fuzzyFindTerm(raw, cache)
+  const term = findTermByPhrase(raw, cache)
 
   if (!term) {
     return {

@@ -5,7 +5,8 @@
  * - loading flag is always reset (try/finally), even when a load throws
  * - atomic swap: a failed reload retains the previous good data
  * - single-flight: concurrent loadCache() calls share one in-flight load
- * - readiness gate: isCacheUnavailable() during cold start / loading
+ * - readiness gate: isCacheUnavailable() during cold start only, not reloads
+ * - failed file fetches never drop terms already in the cache
  *
  * githubFetcher and markdownParser are mocked so the tests exercise cache
  * lifecycle logic in isolation, not network or parsing.
@@ -142,5 +143,75 @@ describe('termCache — single-flight', () => {
 
     expect(mockList).toHaveBeenCalledTimes(1)
     expect(getCache().size).toBe(1)
+  })
+})
+
+describe('termCache — reload keeps serving', () => {
+  test('previous terms stay available while a reload is in flight', async () => {
+    seedHappyMocks(['autonomous-business'])
+    await loadCache()
+
+    let resolveList!: (files: GitHubFile[]) => void
+    mockList.mockReturnValueOnce(new Promise<GitHubFile[]>(r => { resolveList = r }))
+    const reload = loadCache()
+
+    expect(isCacheLoading()).toBe(true)
+    expect(isCacheUnavailable()).toBe(false)
+    expect(getCache().size).toBe(1)
+
+    resolveList([file('autonomous-business.md')])
+    await reload
+  })
+})
+
+describe('termCache — failed file fetches', () => {
+  beforeEach(() => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+  afterEach(() => {
+    jest.restoreAllMocks()
+  })
+
+  test('a reload where every file fails throws and keeps all terms', async () => {
+    seedHappyMocks(['autonomous-business', 'stewardship-model'])
+    await loadCache()
+
+    mockContent.mockRejectedValue(new Error('500'))
+    await expect(loadCache()).rejects.toThrow('No terms loaded')
+    expect(getCache().size).toBe(2)
+  })
+
+  test('an empty file list throws and keeps all terms', async () => {
+    seedHappyMocks(['autonomous-business'])
+    await loadCache()
+
+    mockList.mockResolvedValue([])
+    await expect(loadCache()).rejects.toThrow('No terms loaded')
+    expect(getCache().size).toBe(1)
+  })
+
+  test('a file that fails keeps its previous term, and the load stays stale', async () => {
+    seedHappyMocks(['autonomous-business', 'stewardship-model'])
+    await loadCache()
+    const refreshedAt = getLastRefreshed()
+
+    mockContent.mockImplementation(async (url: string) => {
+      if (url.includes('stewardship')) throw new Error('500')
+      return '# ok'
+    })
+    const result = await loadCache()
+
+    expect(result).toMatchObject({ termsLoaded: 2, termsFailed: 1 })
+    expect(getCache().has('stewardship-model')).toBe(true)
+    // Unchanged, so the watchdog retries instead of waiting another 24 hours.
+    expect(getLastRefreshed()).toBe(refreshedAt)
+  })
+
+  test('a term deleted from the repo is still removed', async () => {
+    seedHappyMocks(['autonomous-business', 'stewardship-model'])
+    await loadCache()
+    seedHappyMocks(['autonomous-business'])
+    await loadCache()
+    expect([...getCache().keys()]).toEqual(['autonomous-business'])
   })
 })

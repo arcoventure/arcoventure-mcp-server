@@ -11,7 +11,7 @@
  * - False positive cases (generic words that should not match)
  */
 
-import { levenshtein, normalise, fuzzyFindTerm } from '../src/lib/fuzzyMatch'
+import { levenshtein, levenshteinWithin, normalise, fuzzyFindTerm, findTermByPhrase } from '../src/lib/fuzzyMatch'
 import { TermObject } from '../src/types'
 
 // ---------------------------------------------------------------------------
@@ -150,9 +150,8 @@ describe('fuzzyFindTerm — distance-2 variants', () => {
     expect(result).not.toBeNull()
   })
 
-  test('matches "autonomous company" → autonomous-business at distance ≤ 2', () => {
-    // "autonomous company" vs "autonomous business" — distance > 2, should NOT match
-    // This validates the distance threshold is enforced
+  test('does not match "autonomous company" on edit distance alone', () => {
+    // findTermByPhrase handles this one as a synonym
     const result = fuzzyFindTerm('autonomous company', CACHE)
     // Distance between "autonomous company" and "autonomous business" is large
     // so this should return null — distance-2 cap must hold
@@ -224,5 +223,70 @@ describe('fuzzyFindTerm — empty cache', () => {
   test('returns null for any input when cache is empty', () => {
     const result = fuzzyFindTerm('autonomous-business', new Map())
     expect(result).toBeNull()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// levenshteinWithin()
+// ---------------------------------------------------------------------------
+
+describe('levenshteinWithin', () => {
+  test.each([
+    ['coordination tax', 'coordination tax', 0],
+    ['coordination tax', 'coordination tex', 1],
+    ['coordination tax', 'coordination trap', 2],
+    ['autonomous company', 'autonomous business', null],
+    ['tax', 'coordination tax', null],
+  ])('%s vs %s → %s', (a, b, expected) => {
+    expect(levenshteinWithin(a, b, 2)).toBe(expected)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// findTermByPhrase() — phrasings beyond typos
+// ---------------------------------------------------------------------------
+
+describe('findTermByPhrase', () => {
+  const PHRASE_CACHE = makeCache([
+    makeTerm('autonomous-business', 'Autonomous Business'),
+    makeTerm('stewardship-model', 'Stewardship Model'),
+    makeTerm('coordination-tax', 'Coordination Tax'),
+    makeTerm('coordination-trap', 'Coordination Trap'),
+    makeTerm('mtti', 'MTTI (Mean Time to Intervention)'),
+    makeTerm('dea', 'Decision Execution Autonomy (DEA)'),
+    makeTerm('task-execution-autonomy', 'Task Execution Autonomy (TEA)'),
+    makeTerm('judgment-layer', 'Judgment Layer / Execution Layer'),
+    makeTerm('false-positive-market', 'False Positive (Market)'),
+    makeTerm('proof-of-action', 'Proof of Action'),
+  ])
+
+  test.each([
+    ['autonomous company', 'autonomous-business'],
+    ['an autonomous startup', 'autonomous-business'],
+    ['the coordination tax', 'coordination-tax'],
+    ['"Coordination Tax".', 'coordination-tax'],
+    ['Mean Time to Intervention', 'mtti'],
+    ['TEA', 'task-execution-autonomy'],
+    ['execution layer', 'judgment-layer'],
+    ['false positive', 'false-positive-market'],
+    ['stewardship', 'stewardship-model'],
+  ])('%s → %s', (input, slug) => {
+    expect(findTermByPhrase(input, PHRASE_CACHE)?.slug).toBe(slug)
+  })
+
+  test.each([
+    ['coordination', 'opens two titles'],
+    ['proof', 'one word of a longer title'],
+    ['market', 'a qualifier, not a name'],
+    ['company', 'generic'],
+    ['the', 'only an article'],
+    ['   ', 'blank'],
+  ])('%s does not resolve (%s)', (input) => {
+    expect(findTermByPhrase(input, PHRASE_CACHE)).toBeNull()
+  })
+
+  test('an alias shared by two terms resolves to neither', () => {
+    const cache = makeCache([makeTerm('a', 'First Thing (ABCD)'), makeTerm('b', 'Second Thing (ABCD)')])
+    expect(findTermByPhrase('ABCD', cache)).toBeNull()
   })
 })
