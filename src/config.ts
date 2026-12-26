@@ -32,6 +32,12 @@ function parseList(value: string | undefined): string[] {
     .filter(Boolean)
 }
 
+/**
+ * Origins always allowed on /mcp. Glama's directory health check may send its
+ * own Origin, and a 403 there marks the connector unhealthy.
+ */
+const DEFAULT_ALLOWED_ORIGINS = ['https://glama.ai']
+
 /** Origins explicitly allowed to drive the /mcp endpoint from a browser. */
 export function allowedOrigins(env: NodeJS.ProcessEnv = process.env): Set<string> {
   const configured = parseList(env.MCP_ALLOWED_ORIGINS)
@@ -41,7 +47,7 @@ export function allowedOrigins(env: NodeJS.ProcessEnv = process.env): Set<string
   } catch {
     /* ignore malformed endpoint URL */
   }
-  return new Set([...configured, ...fromEndpoint])
+  return new Set([...DEFAULT_ALLOWED_ORIGINS, ...configured, ...fromEndpoint])
 }
 
 /**

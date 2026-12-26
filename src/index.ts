@@ -146,7 +146,19 @@ app.use('/mcp', (req, _res, next) => {
   return standardLimit(req, _res, next)
 })
 
-// MCP endpoint — handles all MCP traffic (GET for SSE, POST for messages)
+// The server is stateless and never pushes messages, so it offers no standalone
+// SSE stream. The spec has GET answer 405 in that case; opening a stream that
+// never closes would leave health checkers waiting until they time out.
+app.get('/mcp', (_req, res) => {
+  res.setHeader('Allow', 'POST, DELETE')
+  res.status(405).json({
+    jsonrpc: '2.0',
+    error: { code: -32000, message: 'Method not allowed. Use POST for MCP messages.' },
+    id: null,
+  })
+})
+
+// MCP endpoint — handles POST (JSON-RPC messages) and DELETE
 //
 // One Server + Transport per request. Errors are caught here so an uncaught
 // exception inside the SDK can never bring the process down.

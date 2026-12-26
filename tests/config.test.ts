@@ -57,6 +57,10 @@ describe('origin / host allow-lists', () => {
     expect(origins.has('https://b.example')).toBe(true)
   })
 
+  test('allowedOrigins always includes glama.ai for directory health checks', () => {
+    expect(allowedOrigins({} as NodeJS.ProcessEnv).has('https://glama.ai')).toBe(true)
+  })
+
   test('allowedHosts is empty (host check disabled) unless configured', () => {
     expect(allowedHosts({} as NodeJS.ProcessEnv).size).toBe(0)
     expect(allowedHosts({ MCP_ALLOWED_HOSTS: 'mcp.arcoventure.studio' } as NodeJS.ProcessEnv).has('mcp.arcoventure.studio')).toBe(true)
