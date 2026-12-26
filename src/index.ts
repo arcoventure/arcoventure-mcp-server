@@ -138,15 +138,38 @@ const ALIGNMENT_TOOLS = new Set(['verify_alignment', 'suggest_terms'])
 
 app.use('/mcp', dnsRebindingGuard)
 
-app.use('/mcp', (req, _res, next) => {
-  if (req.body?.method === 'tools/call' &&
-      ALIGNMENT_TOOLS.has(req.body?.params?.name)) {
-    return alignmentLimit(req, _res, next)
+app.use('/mcp', (req, res, next) => {
+  // A JSON-RPC batch is one HTTP request, so without this check it could carry
+  // any number of text-analysis calls past the per-request limit.
+  const messages = Array.isArray(req.body) ? req.body : [req.body]
+  const analysisCalls = messages.filter(
+    (m) => m?.method === 'tools/call' && ALIGNMENT_TOOLS.has(m?.params?.name)
+  ).length
+
+  if (analysisCalls > 1) {
+    res.status(400).json({
+      jsonrpc: '2.0',
+      error: { code: -32600, message: 'A batch may contain at most one verify_alignment or suggest_terms call.' },
+      id: null,
+    })
+    return
   }
-  return standardLimit(req, _res, next)
+  return analysisCalls === 1 ? alignmentLimit(req, res, next) : standardLimit(req, res, next)
 })
 
-// MCP endpoint — handles all MCP traffic (GET for SSE, POST for messages)
+// The server is stateless and never pushes messages, so it offers no standalone
+// SSE stream. The spec has GET answer 405 in that case; opening a stream that
+// never closes would leave health checkers waiting until they time out.
+app.get('/mcp', (_req, res) => {
+  res.setHeader('Allow', 'POST, DELETE')
+  res.status(405).json({
+    jsonrpc: '2.0',
+    error: { code: -32000, message: 'Method not allowed. Use POST for MCP messages.' },
+    id: null,
+  })
+})
+
+// MCP endpoint — handles POST (JSON-RPC messages) and DELETE
 //
 // One Server + Transport per request. Errors are caught here so an uncaught
 // exception inside the SDK can never bring the process down.

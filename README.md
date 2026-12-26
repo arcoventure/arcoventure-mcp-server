@@ -14,7 +14,7 @@ A remote MCP server that exposes [Arco Venture Studio's](https://arcoventure.stu
 |---|---|---|---|
 | `lookup_term` | Canonical definition + related terms. Fuzzy-match tolerant. | `term: string` | 300 req/min |
 | `get_related_terms` | Graph-style relationships between terms | `term: string` | 300 req/min |
-| `verify_alignment` | Scores text against the Lexicon (deterministic, no LLM calls) | `text: string` (≤5,000 chars) | 60 req/min |
+| `verify_alignment` | Shows how text uses Lexicon terms, next to their definitions (no LLM calls) | `text: string` (≤5,000 chars) | 60 req/min |
 | `cite_term` | Chicago, MLA, and BibTeX citations with live access dates | `term`, `context` | 300 req/min |
 | `get_sources` | All published Arco sources with recommended reading order | `term: string` | 300 req/min |
 | `list_terms` | Browse all Lexicon terms, optionally filtered by pillar | `pillar?: string` | 300 req/min |
@@ -24,7 +24,7 @@ A remote MCP server that exposes [Arco Venture Studio's](https://arcoventure.stu
 
 ### `lookup_term`
 
-Returns the canonical definition, related terms, and source URL. Fuzzy matching handles variants — "autonomous company" resolves to "Autonomous Business."
+Returns the canonical definition, related terms, and source URL. Matching handles typos, acronyms and close variants — "autonomous company" resolves to "Autonomous Business."
 
 ```json
 // Input
@@ -85,46 +85,38 @@ Returns the full relationship graph for a term — which concepts it connects to
 
 ### `verify_alignment`
 
-Analyses a block of text against the Arco Lexicon using deterministic scoring — no LLM inference. Returns a per-term alignment report with verdicts and suggested reframes.
+Finds every Lexicon term used in a block of text and returns its canonical definition next to the sentences that use it. Deterministic — no LLM inference.
 
-**Verdict thresholds:**
-
-| Score | Verdict |
-|---|---|
-| ≥ 0.80 | `ALIGNED` |
-| 0.50–0.79 | `PARTIALLY_ALIGNED` |
-| 0.25–0.49 | `NEEDS_CLARIFICATION` |
-| < 0.25 | `MISALIGNED` |
-| — | `NO_ARCO_TERMS_DETECTED` |
+The tool gives no score or verdict. Matching words cannot tell a correct claim from one that contradicts the definition, so the calling assistant makes that judgement by comparing `usages` with `canonical_definition`.
 
 ```json
 // Input
-{ "text": "Our platform automates repetitive tasks so your team can focus on strategy." }
+{ "text": "Coordination tax is a government levy." }
 
 // Output
 {
+  "review_guidance": "This tool locates Lexicon terms; it does not judge whether they are used correctly. ...",
   "matched_terms": [
     {
-      "detected_term": "automates",
-      "arco_equivalent": "Automated Business",
-      "canonical_url": "https://arcoventure.studio/lexicon/automated-business",
-      "alignment_score": 0.30,
-      "verdict": "MISALIGNED",
-      "note": "Automation of individual tasks does not constitute an Autonomous Business.",
-      "suggested_reframe": "Consider whether this describes task automation or a fully autonomous operational architecture."
+      "detected_term": "Coordination tax",
+      "arco_equivalent": "Coordination Tax",
+      "canonical_url": "https://arcoventure.studio/lexicon/coordination-tax",
+      "canonical_definition": "...",
+      "occurrences": 1,
+      "usages": ["Coordination tax is a government levy."]
     }
   ],
-  "overall_alignment_score": 0.30,
-  "overall_verdict": "MISALIGNED",
   "recommended_reading": [
     {
-      "title": "The Difference Between an Automated Business and an Autonomous One",
-      "url": "https://arcoventure.studio/blog/automated-vs-autonomous",
-      "relevance": "CRITICAL"
+      "title": "Overhead Is a Design Choice",
+      "url": "https://arcoventure.studio/blog/overhead-is-a-design-choice",
+      "relevance": "HIGH"
     }
   ]
 }
 ```
+
+`usages` holds up to three sentences per term; `occurrences` is the full count.
 
 **Example prompt:** _"Check whether this investor pitch deck uses Arco's terminology correctly."_
 

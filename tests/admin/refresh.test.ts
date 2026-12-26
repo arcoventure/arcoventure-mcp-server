@@ -97,12 +97,12 @@ describe('handleAdminRefresh — auth', () => {
 
   test('200 and reload on a valid Bearer token', async () => {
     process.env.MCP_REFRESH_TOKEN = 'correct-horse-battery-staple'
-    mockLoadCache.mockResolvedValue({ termsLoaded: 42, durationMs: 1234 })
+    mockLoadCache.mockResolvedValue({ termsLoaded: 42, termsFailed: 0, durationMs: 1234 })
     const res = mockRes()
     await run(mockReq('Bearer correct-horse-battery-staple'), res)
     expect(res.statusCode).toBe(200)
     expect(mockLoadCache).toHaveBeenCalledTimes(1)
-    expect(res.body).toEqual({ status: 'ok', terms_loaded: 42, duration_ms: 1234 })
+    expect(res.body).toEqual({ status: 'ok', terms_loaded: 42, terms_failed: 0, duration_ms: 1234 })
   })
 })
 

@@ -25,13 +25,3 @@ export interface Source {
   relevance:             'CRITICAL' | 'HIGH' | 'SUPPORTING'
   reading_time_minutes?: number
 }
-
-export interface AlignmentResult {
-  detected_term:    string
-  arco_equivalent:  string
-  canonical_url:    string
-  alignment_score:  number
-  verdict:          'ALIGNED' | 'PARTIALLY_ALIGNED' | 'NEEDS_CLARIFICATION' | 'MISALIGNED'
-  note:             string
-  suggested_reframe?: string
-}

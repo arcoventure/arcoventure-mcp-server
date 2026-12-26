@@ -63,7 +63,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: 'verify_alignment',
     description:
-      `Analyses a block of text against the Arco Lexicon using deterministic scoring — no LLM calls. Returns a structured alignment report with a per-term verdict (ALIGNED, PARTIALLY_ALIGNED, NEEDS_CLARIFICATION, MISALIGNED, or NO_ARCO_TERMS_DETECTED), an alignment score, a suggested reframe, and recommended reading. Maximum 5,000 characters. Use this to score and audit text for correct Arco terminology. Use suggest_terms instead when you want to discover which terms apply to a text without scoring it.`,
+      `Finds every Arco Lexicon term used in a block of text and returns each one's canonical definition alongside the sentences that use it, plus recommended reading. Deterministic — no LLM calls, and no verdict: it does not judge correctness, so compare each usage with the canonical definition yourself and flag contradictions. Maximum 5,000 characters. Use this to audit whether text uses Arco terminology correctly. Use suggest_terms instead when you want to discover which terms apply to a text.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -116,7 +116,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: 'suggest_terms',
     description:
-      `Scans a block of text against all published Arco Lexicon terms using deterministic string matching — no LLM calls. Returns two lists: terms whose canonical names appear explicitly in the text (detected), and terms whose concepts are present but whose canonical names are absent (suggested). Maximum 10,000 characters. Use this to audit an article or passage for correct and complete Arco terminology. Use verify_alignment instead when you want a scored alignment report rather than a term discovery list.`,
+      `Scans a block of text against all published Arco Lexicon terms using deterministic string matching — no LLM calls. Returns two lists: terms whose canonical names appear explicitly in the text (detected), and terms whose concepts are present but whose canonical names are absent (suggested). Maximum 10,000 characters. Use this to audit an article or passage for correct and complete Arco terminology. Use verify_alignment instead when you want to check how the terms are used against their definitions.`,
     inputSchema: {
       type: 'object',
       properties: {

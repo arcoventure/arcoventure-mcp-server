@@ -4,10 +4,10 @@
  */
 
 import { TermObject } from '../types'
-import { fetchTermFileList, fetchTermFileContent } from './githubFetcher'
+import { fetchTermFileList, fetchTermFileContent, GitHubFile } from './githubFetcher'
 import { parseTermMarkdown } from '../parser/markdownParser'
 
-type LoadResult = { termsLoaded: number; durationMs: number }
+type LoadResult = { termsLoaded: number; termsFailed: number; durationMs: number }
 
 const cache: Map<string, TermObject> = new Map()
 let lastRefreshed: Date | null = null
@@ -15,6 +15,7 @@ let loading = false
 let inflightLoad: Promise<LoadResult> | null = null
 let cacheVersion = 0
 const TTL_HOURS = 24
+const FETCH_CONCURRENCY = 10
 
 /**
  * Monotonic counter bumped on every cache mutation (successful load or clear).
@@ -26,9 +27,8 @@ export function getCacheVersion(): number {
 }
 
 /**
- * Returns true only while a loadCache() call is in progress.
- * Tools return CACHE_UNAVAILABLE only in this window, not when the cache
- * is simply empty (e.g. in tests or before first startup load).
+ * Returns true only while a loadCache() call is in progress. Lets /health tell
+ * a first load in progress from one that failed.
  */
 export function isCacheLoading(): boolean {
   return loading
@@ -44,13 +44,12 @@ export function isCacheReady(): boolean {
 }
 
 /**
- * True when tools should refuse to serve: either a load is in flight, or the
- * cache has not yet been populated (cold start / failed first load). Closes the
- * startup window where an empty cache returned TERM_NOT_FOUND instead of
- * CACHE_UNAVAILABLE.
+ * True when tools should refuse to serve because the cache has not been
+ * populated yet (cold start / failed first load). A reload does not count: the
+ * previous terms stay in place, and usable, until the new snapshot swaps in.
  */
 export function isCacheUnavailable(): boolean {
-  return loading || cache.size === 0
+  return cache.size === 0
 }
 
 /**
@@ -62,6 +61,9 @@ export function isCacheUnavailable(): boolean {
  *   racing destructive clears.
  * - Atomic swap: the live cache is replaced only after a new snapshot builds
  *   successfully. A failed load leaves the previous data intact.
+ * - No silent loss: a file that cannot be fetched keeps its previous term, and
+ *   a load that yields no fetched terms throws instead of emptying the cache.
+ * - A partial load is not recorded as a refresh, so the hourly watchdog retries.
  * - The `loading` flag is always reset (try/finally), so a failed load can
  *   never wedge the server into permanent CACHE_UNAVAILABLE.
  */
@@ -84,13 +86,17 @@ async function doLoadCache(): Promise<LoadResult> {
     // completes, so a mid-load failure cannot empty or corrupt it.
     const next = new Map<string, TermObject>()
 
-    for (const file of files) {
+    let termsFetched = 0
+    let termsFailed = 0
+    const contents = await fetchAll(files)
+
+    for (const [i, file] of files.entries()) {
       const slug = file.name.replace(/\.md$/, '')
-      let markdown: string
-      try {
-        markdown = await fetchTermFileContent(file.download_url)
-      } catch (err) {
-        console.warn(`[termCache] Failed to fetch ${file.name}:`, err)
+      const markdown = contents[i]
+      if (markdown === null) {
+        termsFailed++
+        const previous = cache.get(slug)
+        if (previous) next.set(slug, previous)
         continue
       }
 
@@ -102,7 +108,12 @@ async function doLoadCache(): Promise<LoadResult> {
 
       if (term) {
         next.set(slug, term)
+        termsFetched++
       }
+    }
+
+    if (termsFetched === 0) {
+      throw new Error(`No terms loaded (${files.length} files listed, ${termsFailed} failed to fetch)`)
     }
 
     // Atomic swap — synchronous, so no other task observes a half-built cache.
@@ -112,11 +123,35 @@ async function doLoadCache(): Promise<LoadResult> {
     }
     cacheVersion++
 
-    lastRefreshed = new Date()
-    return { termsLoaded: cache.size, durationMs: Date.now() - start }
+    if (termsFailed === 0) {
+      lastRefreshed = new Date()
+    } else {
+      console.warn(`[termCache] Partial load: ${termsFailed} of ${files.length} files failed`)
+    }
+    return { termsLoaded: cache.size, termsFailed, durationMs: Date.now() - start }
   } finally {
     loading = false
   }
+}
+
+/** Fetches every file, a few at a time. A failed fetch yields null in its slot. */
+async function fetchAll(files: GitHubFile[]): Promise<Array<string | null>> {
+  const contents = new Array<string | null>(files.length).fill(null)
+  let nextIndex = 0
+
+  async function worker(): Promise<void> {
+    while (nextIndex < files.length) {
+      const i = nextIndex++
+      try {
+        contents[i] = await fetchTermFileContent(files[i].download_url)
+      } catch (err) {
+        console.warn(`[termCache] Failed to fetch ${files[i].name}:`, err)
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: FETCH_CONCURRENCY }, worker))
+  return contents
 }
 
 /**
@@ -144,7 +179,7 @@ export function clearCache(): void {
 }
 
 /**
- * Returns the timestamp of the last successful cache load, or null.
+ * Returns the timestamp of the last complete cache load, or null.
  */
 export function getLastRefreshed(): Date | null {
   return lastRefreshed
