@@ -63,7 +63,7 @@ export function detectTerms(text: string, cache: Map<string, TermObject>): TermO
 }
 
 /** Splits on sentence ends, blank lines, and Markdown list, heading or quote lines. */
-function splitSentences(text: string): string[] {
+export function splitSentences(text: string): string[] {
   return text
     .split(/(?<=[.!?]["”’')\]]{0,3})\s+|\n[ \t]*(?:\n|(?=[-*#>]))/)
     .map((sentence) => sentence.trim())

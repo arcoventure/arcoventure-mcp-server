@@ -4,7 +4,7 @@
  * Required file structure:
  *   # {Term Title}
  *   > {Blockquote definition}
- *   {Extended definition prose}
+ *   ## Extended Definition   (or prose directly under the blockquote)
  *   ## Related Terms
  *   ## Articles
  *   ## References
@@ -72,7 +72,8 @@ export function parseTermMarkdown(slug: string, markdown: string): ParseResult {
 
   const sections = splitSections(markdown)
 
-  const extended_definition = extractExtendedDefinition(markdown) || undefined
+  const extended_definition =
+    sections['Extended Definition'] || extractExtendedDefinition(markdown) || undefined
 
   const related_terms = parseRelatedTerms(sections['Related Terms'] ?? '')
 
@@ -254,8 +255,9 @@ function parseSources(articlesContent: string, referencesContent: string): Sourc
 function detectSourceType(title: string, url: string): Source['type'] {
   const t = title.toLowerCase()
   const u = url.toLowerCase()
-  if (t === 'lexicon' || u.includes('/lexicon/'))         return 'lexicon_entry'
+  // Wiki first: its URLs also contain /lexicon/
   if (t === 'wiki'    || u.includes('wiki.'))             return 'wiki'
+  if (t === 'lexicon' || u.includes('/lexicon/'))         return 'lexicon_entry'
   if (u.includes('github.com'))                           return 'github'
   if (t.includes('podcast') || u.includes('podcast'))     return 'podcast'
   return 'blog_article'

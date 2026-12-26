@@ -53,7 +53,8 @@ function createMcpServer(): Server {
   }))
 
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
-    const { name, arguments: args } = request.params
+    // Clients may omit arguments for a tool that requires none.
+    const { name, arguments: args = {} } = request.params
 
     const def = TOOL_BY_NAME.get(name)
     if (!def) {

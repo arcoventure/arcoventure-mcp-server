@@ -17,7 +17,7 @@ A remote MCP server that exposes [Arco Venture Studio's](https://arcoventure.stu
 | `verify_alignment` | Shows how text uses Lexicon terms, next to their definitions (no LLM calls) | `text: string` (≤5,000 chars) | 60 req/min |
 | `cite_term` | Chicago, MLA, and BibTeX citations with live access dates | `term`, `context` | 300 req/min |
 | `get_sources` | All published Arco sources with recommended reading order | `term: string` | 300 req/min |
-| `list_terms` | Browse all Lexicon terms, optionally filtered by pillar | `pillar?: string` | 300 req/min |
+| `list_terms` | Browse all Lexicon terms, optionally filtered by pillar | `pillar?: string`, `include_definitions?: boolean` | 300 req/min |
 | `suggest_terms` | Detects Arco terms in text and suggests canonical names for matching concepts | `text: string` (≤10,000 chars) | 60 req/min |
 
 ---
@@ -57,7 +57,7 @@ Returns the canonical definition, related terms, and source URL. Matching handle
 
 ### `get_related_terms`
 
-Returns the full relationship graph for a term — which concepts it connects to and the nature of each connection.
+Returns the full relationship graph for a term — which concepts it connects to and the nature of each connection. `outbound` links come from the term's own entry; `inbound` links come from other entries that point to it.
 
 ```json
 // Input
@@ -185,7 +185,7 @@ Returns every published Arco source for a term — blog posts, Lexicon entries, 
 
 ### `list_terms`
 
-Returns all Lexicon terms grouped by pillar, each with its slug and canonical short definition. Pass an optional `pillar` filter to narrow results to a single pillar.
+Returns the names and slugs of all Lexicon terms, grouped by pillar. Pass `pillar` to narrow results to a single pillar, and `include_definitions: true` to add each term's `short_def` (about 50,000 characters for the full list).
 
 **Valid pillar values:** `How We Think` · `What We Observe` · `What We've Learned`
 
@@ -193,8 +193,8 @@ Returns all Lexicon terms grouped by pillar, each with its slug and canonical sh
 // Input — all terms
 {}
 
-// Input — filtered
-{ "pillar": "How We Think" }
+// Input — filtered, with definitions
+{ "pillar": "How We Think", "include_definitions": true }
 
 // Output
 {
@@ -206,8 +206,7 @@ Returns all Lexicon terms grouped by pillar, each with its slug and canonical sh
         "term": "Autonomous Business",
         "short_def": "A business engineered from the ground up so core operations run without human intervention."
       }
-    ],
-    "What We Observe": [ "..." ]
+    ]
   }
 }
 ```
@@ -218,7 +217,7 @@ Returns all Lexicon terms grouped by pillar, each with its slug and canonical sh
 
 ### `suggest_terms`
 
-Analyses a block of text (up to 10,000 characters) and returns two lists: terms whose names appear explicitly in the text (`detected`), and terms whose concepts are present but whose canonical names are absent (`suggested`). No LLM inference — matching is purely string-based against term titles and definitions.
+Analyses a block of text (up to 10,000 characters) and returns two lists: terms whose names appear explicitly in the text (`detected`), and up to 10 unnamed terms whose definitions share distinctive words with the text (`suggested`, best match first). No LLM inference — words are matched against term definitions, so treat suggestions as leads to check.
 
 ```json
 // Input
@@ -233,7 +232,7 @@ Analyses a block of text (up to 10,000 characters) and returns two lists: terms 
       "term": "Stewardship Model",
       "short_def": "A single operator overseeing an agentic stack as architect and exception handler, not executor.",
       "pillar": "How We Think",
-      "reason": "Text describes symptoms consistent with this term but does not use the canonical name."
+      "reason": "Not named in the text, which shares these words with its definition: single, oversees, stack, handles. Check that the concept fits."
     }
   ],
   "total_detected": 0,
@@ -347,6 +346,12 @@ Check cache status at any time:
 ```bash
 curl https://mcp.arcoventure.studio/health
 ```
+
+---
+
+## Privacy
+
+When `SUPABASE_URL` and `SUPABASE_SERVICE_KEY` are set, each tool call is logged for usage analytics: the tool name, the matched term, and for `verify_alignment` and `suggest_terms` the **first 200 characters of the submitted text**. Do not submit confidential text to a server with logging enabled. Leave both variables unset to turn logging off.
 
 ---
 
